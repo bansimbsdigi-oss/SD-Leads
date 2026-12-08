@@ -1,12 +1,12 @@
 // POST /api/lookup/{token}: the global lead lookup webhook. Body (JSON or form): name, email, phone
-// (common alternative names accepted). Answers straight away with the result, and sends the same result
-// to the outbound webhook set on the Lead lookup page.
+// (common alternative names accepted). Answers with only a phone number as plain text (mentor, else sub-mentor, else
+// the fallback number), and sends the full result to the outbound webhook set on the Lead lookup page.
 import { NextResponse, type NextRequest } from "next/server";
 import { rateLimit } from "@/lib/ingest/guards";
 import { MAX_BODY_BYTES } from "@/lib/ingest/schema";
 import { readBody } from "@/lib/ingest/webhook";
 import { logger } from "@/lib/logger";
-import { logWebhook, lookupAndLog, lookupInput, LookupInputError, lookupTokenMatches } from "@/lib/lookup";
+import { logWebhook, lookupAndLog, lookupInput, LookupInputError, lookupTokenMatches, replyPhone } from "@/lib/lookup";
 
 type Params = { params: Promise<{ token: string }> };
 
@@ -41,9 +41,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
   try {
     const { payload, lookupId } = await lookupAndLog(lookupInput(body as Record<string, unknown>), "webhook", true);
-    const out = { ...payload, lookup_id: lookupId };
-    await logWebhook({ status: "received", lookupId, httpStatus: 200, body, response: JSON.stringify({ lead_type: payload.lead_type, mentor_name: payload.mentor_name, sub_mentor_name: payload.sub_mentor_name }) });
-    return reply(200, out);
+    const phone = replyPhone(payload.mentor_phone, payload.sub_mentor_phone);
+    await logWebhook({ status: "received", lookupId, httpStatus: 200, body, response: JSON.stringify({ lead_type: payload.lead_type, mentor_name: payload.mentor_name, sub_mentor_name: payload.sub_mentor_name, replied: phone }) });
+    return new NextResponse(phone, { status: 200, headers: { ...CORS, "Content-Type": "text/plain; charset=utf-8" } });
   } catch (err) {
     if (err instanceof LookupInputError) {
       await logWebhook({ status: "rejected", httpStatus: 422, body, error: err.message });

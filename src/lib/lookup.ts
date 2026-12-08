@@ -281,6 +281,19 @@ export function matchLead(mentorRows: SheetRow[], subRows: SheetRow[], lead: { e
   return { leadType: "none", ...none() };
 }
 
+/** Answered to the caller when there is neither a mentor nor a sub-mentor number. */
+export const FALLBACK_MENTOR_PHONE = "917439821047";
+
+/** The inbound webhook's whole reply: the mentor's number, else the sub-mentor's, else the fallback. Doesn't change what is sent on. */
+export function replyPhone(...phones: (string | null | undefined)[]): string {
+  for (const phone of phones) {
+    const d = (phone ?? "").replace(/\D/g, "").replace(/^0+/, "");
+    if (d.length < 10) continue; // empty, the 0000000000 placeholder, or incomplete
+    return d.length === 10 ? `91${d}` : d;
+  }
+  return FALLBACK_MENTOR_PHONE;
+}
+
 /** The payload sent on: the same fields for every result, so they're mapped once in Pabbly. */
 export function lookupPayload(r: LookupResult, lead: { name?: string | null; email?: string | null; phone?: string | null }, source: "webhook" | "panel" | "lead", at = new Date()) {
   return {

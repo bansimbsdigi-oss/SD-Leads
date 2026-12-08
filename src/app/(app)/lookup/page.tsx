@@ -85,7 +85,7 @@ export default async function LeadLookupPage({ searchParams }: { searchParams: S
             <ul className="mt-3 space-y-1 text-xs text-ink-muted">
               <li>In Pabbly: <strong className="text-ink">API (Make a request)</strong> → <strong className="text-ink">POST</strong> → this URL → body <code className="font-mono">{`{ "name": …, "email": …, "phone": … }`}</code>. Also accepted: full_name, mobile, phone_number, whatsapp.</li>
               <li>Any other field you send (e.g. <code className="font-mono">type</code>) is passed on to your webhook unchanged, next to the result.</li>
-              <li>The reply has the result straight away, so the same Pabbly step can use it too.</li>
+              <li>The reply is only a phone number: the mentor&apos;s, else the sub-mentor&apos;s, else 917439821047. The full result goes to your webhook.</li>
               <li>Wrong URL → 401. No email and no phone → 422. Keep the URL private.</li>
             </ul>
             <form action={rotateLookupTokenAction} className="mt-3">

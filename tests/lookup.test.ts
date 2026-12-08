@@ -146,7 +146,30 @@ describe("lead lookup: global webhook in, your webhook out", () => {
     return POST(new NextRequest(`http://localhost/api/lookup/${token}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }), { params: Promise.resolve({ token }) });
   };
 
-  it("wrong key 401, no contact 422; otherwise the result straight away, saved, and sent to your webhook", async () => {
+  /** What was saved (and is sent on) for the latest request. */
+  const latest = async (): Promise<Record<string, string> & { lookup_id: string }> => {
+    const row = await prisma.leadLookup.findFirstOrThrow({ orderBy: { createdAt: "desc" } });
+    return { ...(row.payload as Record<string, string>), lookup_id: row.id };
+  };
+  const ask = async (token: string, body: object) => {
+    await post(token, body);
+    return latest();
+  };
+
+  it("the reply is only a phone number, with 91; the fallback when there is no mentor number", async () => {
+    const { replyPhone } = await import("@/lib/lookup");
+    expect(["98111 11111", "+91 98111-11111", "09811111111"].map((p) => replyPhone(p))).toEqual(Array(3).fill("919811111111"));
+    expect(["", null, "0000000000", "9"].map((p) => replyPhone(p))).toEqual(Array(4).fill("917439821047"));
+    expect(replyPhone("9811111111", "9822222222")).toBe("919811111111"); // mentor first
+    expect(replyPhone("0000000000", "9822222222")).toBe("919822222222"); // then sub-mentor
+    expect(replyPhone("", "")).toBe("917439821047");
+    const { token } = await setup();
+    const res = await post(token, { email: "nobody@example.com" });
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    expect(await res.text()).toBe("917439821047");
+  });
+
+  it("wrong key 401, no contact 422; otherwise a phone number back, and the result saved and sent to your webhook", async () => {
     const { token } = await setup();
     const { deliverLookup } = await import("@/lib/lookup");
     expect((await post("a".repeat(48), { email: "x@y.z" })).status).toBe(401);
@@ -154,7 +177,8 @@ describe("lead lookup: global webhook in, your webhook out", () => {
 
     const res = await post(token, { full_name: "Sameer Khan", mobile: "+91 70000 00002", type: "Diamond", source: "fb" });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    expect(await res.text()).toMatch(/^91\d{10}$/);
+    const body = await latest();
     expect(body).toMatchObject({ event: "lead_lookup", lead_type: "sub_mentor", mentor_name: "Anil Kapoor", sub_mentor_name: "Vikram Singh", matched_by: "phone", source: "webhook", name: "Sameer Khan", type: "Diamond", input_source: "fb" });
 
     const row = await prisma.leadLookup.findUniqueOrThrow({ where: { id: body.lookup_id } });
@@ -203,7 +227,7 @@ describe("lead lookup: global webhook in, your webhook out", () => {
     await expect(saveLookupConfig(admin, { ...base, outboundUrl: "http://localhost:5432/x" })).rejects.toThrow();
     await expect(addSheetLink(admin, "mentor", "https://example.com/sheet")).rejects.toThrow(/Google Sheets/);
     await expect(addSheetLink(admin, "mentor", "https://docs.google.com/spreadsheets/d/MENTOR123/edit?gid=0")).rejects.toThrow(/already/);
-    const body = await (await post(token, { email: "nobody@example.com" })).json();
+    const body = await ask(token, { email: "nobody@example.com" });
     expect(body.lead_type).toBe("none");
     expect((await prisma.leadLookup.findUniqueOrThrow({ where: { id: body.lookup_id } })).webhookStatus).toBe("off");
   });
@@ -211,12 +235,12 @@ describe("lead lookup: global webhook in, your webhook out", () => {
   it("webhook history: received, rejected, sent and failed are logged; Send test posts a marked sample", async () => {
     const { admin, token } = await setup();
     const { deliverLookup, sendLookupTest, webhookHistory } = await import("@/lib/lookup");
-    const ok = await (await post(token, { name: "Sameer Khan", phone: "7000000002" })).json();
+    const ok = await ask(token, { name: "Sameer Khan", phone: "7000000002" });
     await post(token, { name: "No contact" }); // 422
     await post("b".repeat(48), { email: "x@y.z" }); // wrong URL
     await deliverLookup(ok.lookup_id); // sent
     fakeNet({ mentor: MENTOR_CSV, sub: SUB_CSV }, 500);
-    const again = await (await post(token, { email: "asha.verma@example.com" })).json();
+    const again = await ask(token, { email: "asha.verma@example.com" });
     await expect(deliverLookup(again.lookup_id)).rejects.toThrow();
     await expect(deliverLookup(again.lookup_id)).rejects.toThrow();
 
@@ -254,20 +278,19 @@ describe("lead lookup: global webhook in, your webhook out", () => {
     const [m] = sheetStatus((await getLookupSetup(admin)).cfg);
     expect([m.links.map((l) => l.rows), m.rows]).toEqual([[3, 1], 4]);
 
-    const ask = async (body: object) => (await post(token, body)).json();
-    expect(await ask({ phone: "9855555555" })).toMatchObject({ lead_type: "mentor", mentor_name: "Meera Iyer" });
-    expect(await ask({ email: "asha.verma@example.com" })).toMatchObject({ lead_type: "mentor", mentor_name: "Anil Kapoor" });
+    expect(await ask(token, { phone: "9855555555" })).toMatchObject({ lead_type: "mentor", mentor_name: "Meera Iyer" });
+    expect(await ask(token, { email: "asha.verma@example.com" })).toMatchObject({ lead_type: "mentor", mentor_name: "Anil Kapoor" });
 
     // Someone is added in Google Sheets; once the copy is older than the refresh time it's read again.
     second.csv += "Meera Iyer,9866666666\n";
-    expect(await ask({ phone: "9866666666" })).toMatchObject({ lead_type: "none" }); // copy still fresh
+    expect(await ask(token, { phone: "9866666666" })).toMatchObject({ lead_type: "none" }); // copy still fresh
     const cfg = (await getLookupSetup(admin)).cfg;
     const old = new Date(Date.now() - 3 * 60_000).toISOString();
     await prisma.lookupConfig.update({ where: { id: "global" }, data: { mentorLinks: (cfg.mentorLinks as { readAt: string }[]).map((l) => ({ ...l, readAt: old })) } });
-    expect(await ask({ phone: "9866666666" })).toMatchObject({ lead_type: "mentor", mentor_name: "Meera Iyer" });
+    expect(await ask(token, { phone: "9866666666" })).toMatchObject({ lead_type: "mentor", mentor_name: "Meera Iyer" });
 
     await removeSheetLink(admin, "mentor", TWO);
-    expect(await ask({ phone: "9855555555" })).toMatchObject({ lead_type: "none" });
+    expect(await ask(token, { phone: "9855555555" })).toMatchObject({ lead_type: "none" });
   });
 
   it("two Mentor files and one Sub-mentor file are searched together; a file can be removed or replaced", async () => {
@@ -285,16 +308,15 @@ describe("lead lookup: global webhook in, your webhook out", () => {
     expect([m.files.map((f) => [f.name, f.rows]), m.rows]).toEqual([[["mentors-a.csv", 1], ["mentors-b.csv", 2]], 3]);
     expect([sub.files.length, sub.rows]).toEqual([1, 2]);
 
-    const ask = async (body: object) => (await post(token, body)).json();
-    expect(await ask({ email: "A@example.com" })).toMatchObject({ lead_type: "mentor", mentor_name: "Ravi Menon" }); // first Mentor file
-    expect(await ask({ phone: "98222 22222" })).toMatchObject({ lead_type: "mentor", mentor_name: "Sunita Rao", sub_mentor_name: "" }); // second file; Sub-mentor not checked
-    expect(await ask({ phone: "9833333333" })).toMatchObject({ lead_type: "sub_mentor", sub_mentor_name: "Karan Shah", mentor_name: "Ravi Menon" });
+    expect(await ask(token, { email: "A@example.com" })).toMatchObject({ lead_type: "mentor", mentor_name: "Ravi Menon" }); // first Mentor file
+    expect(await ask(token, { phone: "98222 22222" })).toMatchObject({ lead_type: "mentor", mentor_name: "Sunita Rao", sub_mentor_name: "" }); // second file; Sub-mentor not checked
+    expect(await ask(token, { phone: "9833333333" })).toMatchObject({ lead_type: "sub_mentor", sub_mentor_name: "Karan Shah", mentor_name: "Ravi Menon" });
 
     // Same name replaces; removing a file stops its people matching.
     await uploadSheet(admin, "mentor", file("mentors-b.csv", "Mobile Number,Mentor Name\n9822222229,New Person\n"));
     expect(sheetStatus((await getLookupSetup(admin)).cfg)[0].files.map((f) => [f.name, f.rows])).toEqual([["mentors-a.csv", 1], ["mentors-b.csv", 1]]);
     await removeSheetFile(admin, "mentor", "mentors-a.csv");
-    expect(await ask({ email: "a@example.com" })).toMatchObject({ lead_type: "none" });
+    expect(await ask(token, { email: "a@example.com" })).toMatchObject({ lead_type: "none" });
     await expect(uploadSheet(admin, "mentor", file("bad.csv", "Name,City\nA,B\n"))).rejects.toThrow(/Email or Phone/);
   });
 
