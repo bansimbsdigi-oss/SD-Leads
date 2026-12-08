@@ -169,6 +169,18 @@ describe("lead lookup: global webhook in, your webhook out", () => {
     expect(await res.text()).toBe("917439821047");
   });
 
+  it("the link with details in the address is looked up too; the bare link is only a ping", async () => {
+    const { token } = await setup();
+    const { GET } = await import("@/app/api/lookup/[token]/route");
+    const get = (query: string, key = token) => GET(new NextRequest(`http://localhost/api/lookup/${key}${query}`), { params: Promise.resolve({ token: key }) });
+    expect(await (await get("")).json()).toEqual({ ok: true });
+    expect(await prisma.leadLookup.count()).toBe(0);
+    expect(await (await get("?name=Sameer&phone=7000000002")).text()).toMatch(/^91\d{10}$/);
+    expect(await prisma.leadLookup.findFirstOrThrow()).toMatchObject({ source: "webhook", leadType: "sub_mentor", phone: "7000000002" });
+    expect((await get("?name=Nobody")).status).toBe(422);
+    expect((await get("?phone=7000000002", "a".repeat(48))).status).toBe(401);
+  });
+
   it("wrong key 401, no contact 422; otherwise a phone number back, and the result saved and sent to your webhook", async () => {
     const { token } = await setup();
     const { deliverLookup } = await import("@/lib/lookup");
