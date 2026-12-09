@@ -168,6 +168,7 @@ export async function createUser(
   if (!can.manageUsers(ctx, input.clientId)) throw new ForbiddenError();
   const allowedRoles = input.clientId ? CLIENT_ROLES : STAFF_ROLES;
   if (!allowedRoles.includes(input.role)) throw new Error("Role not allowed for this user type");
+  if (ctx.role === "CLIENT_ADMIN" && input.role !== "CLIENT_MEMBER") throw new Error("Client admins can only add members. Ask a Sabhi super admin to add an admin.");
   if (input.password.length < 10) throw new Error("Password must be at least 10 characters");
   const user = await prisma.user.create({
     data: {
@@ -203,6 +204,10 @@ export async function updateUser(ctx: Ctx, id: string, input: UserUpdate) {
   if (!can.manageUsers(ctx, user.clientId)) throw new ForbiddenError();
   const allowedRoles = user.clientId ? CLIENT_ROLES : STAFF_ROLES;
   if (!allowedRoles.includes(input.role)) throw new Error("Role not allowed for this user type");
+  // A client admin looks after members only; admins (other than themselves) are for a super admin to change.
+  if (ctx.role === "CLIENT_ADMIN" && id !== ctx.userId && (user.role !== "CLIENT_MEMBER" || input.role !== "CLIENT_MEMBER")) {
+    throw new Error("Client admins can only manage members. Ask a Sabhi super admin to change an admin.");
+  }
   if (input.password && input.password.length < 10) throw new Error("New password must be at least 10 characters");
 
   // Nobody locks themselves out, and there is always an active super admin left.

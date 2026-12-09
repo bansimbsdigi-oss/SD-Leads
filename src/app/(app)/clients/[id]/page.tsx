@@ -23,6 +23,8 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const ctx = await requireCtx();
   const client = await orNotFound(getClient(ctx, id));
   const canManageUsers = can.manageUsers(ctx, client.id);
+  // Only a super admin can make or change client admins.
+  const clientRoles = [{ value: "CLIENT_MEMBER", label: "Client member" }, ...(ctx.role === "SUPER_ADMIN" ? [{ value: "CLIENT_ADMIN", label: "Client admin" }] : [])];
   const canManageLps = can.manageLps(ctx, client.id);
   const [lps, users, webhooks, fieldDefs] = await Promise.all([
     listLps(ctx, client.id),
@@ -176,7 +178,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                           <td className="text-right">
                             <EditUserDialog
                               user={{ ...u, managedClientIds: [], lpIds: u.lpAccess.map((a) => a.lpId) }}
-                              roles={[{ value: "CLIENT_MEMBER", label: "Client member" }, { value: "CLIENT_ADMIN", label: "Client admin" }]}
+                              roles={clientRoles}
                               lps={lps.map((lp) => ({ id: lp.id, name: lp.name }))}
                               isSelf={u.id === ctx.userId}
                             />
@@ -236,7 +238,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
             <Card title={<span className="flex items-center gap-2"><UserPlus aria-hidden className="size-4 text-brand-700" /> Add user</span>}>
               <UserForm
                 clientId={client.id}
-                roles={[{ value: "CLIENT_MEMBER", label: "Client member" }, { value: "CLIENT_ADMIN", label: "Client admin" }]}
+                roles={clientRoles}
                 lps={lps.map((lp) => ({ id: lp.id, name: lp.name }))}
               />
             </Card>

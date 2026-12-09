@@ -189,6 +189,23 @@ describe("editing users", () => {
     expect(await prisma.auditLog.count({ where: { action: { startsWith: "user.update" }, target: am.userId } })).toBe(2);
   });
 
+  it("a client admin adds and edits members only; a super admin can add and change admins", async () => {
+    const a = await makeClient("alpha");
+    const ca = await makeUser("CLIENT_ADMIN", a.client.id);
+    const other = await makeUser("CLIENT_ADMIN", a.client.id);
+    const add = (who: typeof ca, role: "CLIENT_ADMIN" | "CLIENT_MEMBER", email: string) => createUser(who, { clientId: a.client.id, name: "Person", email, role, password: "longenough123" });
+    await expect(add(ca, "CLIENT_ADMIN", "x1@x.test")).rejects.toThrow(/only add members/);
+    const member = await add(ca, "CLIENT_MEMBER", "x2@x.test");
+    const edit = (who: typeof ca, id: string, role: "CLIENT_ADMIN" | "CLIENT_MEMBER") => updateUser(who, id, { ...base, email: `${id}@x.test`, role });
+    await expect(edit(ca, member.id, "CLIENT_ADMIN")).rejects.toThrow(/only manage members/); // no promoting
+    await expect(edit(ca, other.userId, "CLIENT_MEMBER")).rejects.toThrow(/only manage members/); // no demoting or editing another admin
+    await edit(ca, member.id, "CLIENT_MEMBER");
+    await updateUser(ca, ca.userId, { ...base, email: "me@x.test", role: "CLIENT_ADMIN" }); // their own details are fine
+    const admin = await makeUser("SUPER_ADMIN", null);
+    await add(admin, "CLIENT_ADMIN", "x3@x.test");
+    await edit(admin, member.id, "CLIENT_ADMIN");
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: member.id } })).role).toBe("CLIENT_ADMIN");
+  });
   it("guards: no self lock-out, always one super admin, unique email, staff roles only", async () => {
     const admin = await makeUser("SUPER_ADMIN", null);
     const self = await prisma.user.findUniqueOrThrow({ where: { id: admin.userId } });
